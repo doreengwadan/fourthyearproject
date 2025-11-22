@@ -1,0 +1,8 @@
+{
+  "/_not-found/page": "app/_not-found/page.js",
+  "/login/page": "app/login/page.js",
+  "/application/dashboard/page": "app/application/dashboard/page.js",
+  "/application/select-type/page": "app/application/select-type/page.js",
+  "/appadmin/programmes/page": "app/appadmin/programmes/page.js",
+  "/appadmin/department/page": "app/appadmin/department/page.js"
+}
