@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import Cookies from 'js-cookie';
 import { useRouter } from 'next/navigation';
 import { User, Calendar, Globe, MapPin, IdCard, Mail, Save, Venus, Mars, UserCircle } from 'lucide-react';
 import ProgressIndicator from '@/componets/ProgressIndicator';
@@ -18,7 +17,7 @@ const districts = [
   'Ntchisi', 'Phalombe', 'Rumphi', 'Salima', 'Thyolo', 'Zomba'
 ];
 
-// ✅ FIXED: Point to Laravel backend directly
+// Django backend URL
 const API_BASE_URL = 'http://127.0.0.1:8000/api';
 
 interface FormData {
@@ -53,104 +52,100 @@ export default function PersonalDetailsPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [userId, setUserId] = useState<string | null>(null);
+  const [csrfToken, setCsrfToken] = useState<string>('');
+  const [user, setUser] = useState<any>(null);
 
   const router = useRouter();
-  const token = Cookies.get('token');
 
   useEffect(() => {
-    if (!token) {
-      router.push('/login');
-      return;
-    }
-    fetchProfile();
-  }, [token, router]);
+    checkAuthAndInitialize();
+  }, []);
 
-  const fetchProfile = async () => {
+  const checkAuthAndInitialize = async () => {
     setLoading(true);
     setError(null);
-    
+
     try {
-      if (!token) throw new Error('Not authenticated');
-
-      console.log('Fetching profile...');
-      
-      // ✅ Try multiple endpoints for compatibility
-      let profileRes;
-      let endpoint = `${API_BASE_URL}/user`;
-      
-      try {
-        profileRes = await fetch(endpoint, {
-          headers: { 
-            'Authorization': `Bearer ${token}`,
-            'Accept': 'application/json',
-            'Content-Type': 'application/json',
-          },
-        });
-      } catch (err) {
-        console.log('Trying alternative endpoint...');
-        endpoint = `${API_BASE_URL}/applicants/me`;
-        profileRes = await fetch(endpoint, {
-          headers: { 
-            'Authorization': `Bearer ${token}`,
-            'Accept': 'application/json',
-            'Content-Type': 'application/json',
-          },
-        });
-      }
-
-      console.log('Profile response status:', profileRes.status);
-
-      // Check if response is JSON
-      const contentType = profileRes.headers.get('content-type');
-      if (!contentType || !contentType.includes('application/json')) {
-        const text = await profileRes.text();
-        console.error('Non-JSON response:', text.substring(0, 200));
-        throw new Error('Server returned non-JSON response. Please check if Laravel backend is running.');
-      }
-
-      if (!profileRes.ok) {
-        const errData = await profileRes.json().catch(() => ({}));
-        throw new Error(errData.message || `Failed to fetch profile (${profileRes.status})`);
-      }
-
-      const data = await profileRes.json();
-      console.log('Profile data:', data);
-      
-      // Extract user data from response (handle both /user and /applicants/me formats)
-      const userData = data.user || data;
-      
-      if (!userData.id) {
-        throw new Error('Invalid user data received');
-      }
-
-      setUserId(userData.id);
-
-      setForm({
-        firstName: userData.firstname || userData.firstName || '',
-        middleName: userData.middlename || userData.middleName || '',
-        lastName: userData.lastname || userData.lastName || '',
-        gender: userData.gender || '',
-        dob: userData.dob ? userData.dob.split('T')[0] : '',
-        nationality: userData.nationality || '',
-        nationalId: userData.national_id || userData.nationalId || '',
-        homeDistrict: userData.home_district || userData.homeDistrict || '',
-        physicalAddress: userData.physical_address || userData.physicalAddress || '',
-        email: userData.email || '',
-        phone: userData.phone || '',
+      // Step 1: Get CSRF token
+      const csrfResponse = await fetch(`${API_BASE_URL}/csrf/`, {
+        method: 'GET',
+        credentials: 'include', // IMPORTANT: Send session cookies
+        headers: {
+          'Accept': 'application/json',
+        },
       });
+
+      if (!csrfResponse.ok) {
+        throw new Error('Failed to get CSRF token');
+      }
+
+      const csrfData = await csrfResponse.json();
+      setCsrfToken(csrfData.csrfToken);
+
+      // Step 2: Check authentication
+      const authResponse = await fetch(`${API_BASE_URL}/me/`, {
+        method: 'GET',
+        credentials: 'include', // IMPORTANT: Send session cookies
+        headers: {
+          'Accept': 'application/json',
+          'Content-Type': 'application/json',
+          'X-CSRFToken': csrfData.csrfToken,
+        },
+      });
+
+      if (!authResponse.ok) {
+        // User not authenticated, redirect to login
+        router.push('/login');
+        return;
+      }
+
+      const userData = await authResponse.json();
+      
+      if (!userData.is_authenticated) {
+        router.push('/login');
+        return;
+      }
+
+      setUser(userData);
+
+      // Pre-fill form with user data
+      setForm(prev => ({
+        ...prev,
+        firstName: userData.first_name || '',
+        lastName: userData.last_name || '',
+        email: userData.email || '',
+      }));
+
+      // Try to load saved personal details
+      await loadPersonalDetails(csrfData.csrfToken);
+
     } catch (err: any) {
-      console.error('Error fetching profile:', err);
-      setError(err.message || 'Failed to fetch profile. Please check if the backend server is running.');
+      console.error('Initialization error:', err);
+      setError('Session error. Please log in again.');
+      setTimeout(() => router.push('/login'), 1500);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const loadPersonalDetails = async (token: string) => {
+    try {
+      // TODO: Create this endpoint in Django if needed
+      // For now, try to load from localStorage
+      const savedData = localStorage.getItem('personalDetails');
+      if (savedData) {
+        const parsedData = JSON.parse(savedData);
+        setForm(prev => ({ ...prev, ...parsedData }));
+      }
+    } catch (err) {
+      console.log('No saved personal details found');
     }
   };
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const { name, value } = e.target;
     setForm(prev => ({ ...prev, [name]: value }));
-    setError(null); // Clear error when user starts typing
+    setError(null);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -158,19 +153,42 @@ export default function PersonalDetailsPage() {
     setError(null);
     setSaving(true);
 
-    if (!token) {
-      setError('User not authenticated');
-      setSaving(false);
-      return;
-    }
-
     try {
+      // Validate required fields
+      const requiredFields = ['firstName', 'lastName', 'gender', 'dob', 'nationality', 'nationalId', 'homeDistrict', 'physicalAddress', 'email', 'phone'];
+      const missingFields = requiredFields.filter(field => !form[field as keyof FormData]);
+      
+      if (missingFields.length > 0) {
+        setError(`Please fill in all required fields: ${missingFields.join(', ')}`);
+        setSaving(false);
+        return;
+      }
+
+      // First, verify user is still authenticated
+      const authCheck = await fetch(`${API_BASE_URL}/me/`, {
+        method: 'GET',
+        credentials: 'include',
+        headers: {
+          'Accept': 'application/json',
+          'Content-Type': 'application/json',
+          'X-CSRFToken': csrfToken,
+        },
+      });
+
+      if (!authCheck.ok) {
+        setError('Session expired. Please log in again.');
+        setTimeout(() => router.push('/login'), 1500);
+        setSaving(false);
+        return;
+      }
+
+      // Prepare payload for Django
       const payload = {
-        firstname: form.firstName,
-        middlename: form.middleName,
-        lastname: form.lastName,
+        first_name: form.firstName,
+        middle_name: form.middleName,
+        last_name: form.lastName,
         gender: form.gender,
-        dob: form.dob,
+        date_of_birth: form.dob,
         nationality: form.nationality,
         national_id: form.nationalId,
         home_district: form.homeDistrict,
@@ -179,41 +197,23 @@ export default function PersonalDetailsPage() {
         phone: form.phone,
       };
 
-      console.log('Updating profile with:', payload);
+      console.log('Saving personal details:', payload);
 
-      // ✅ Use the current user update endpoint instead of user ID
-      const res = await fetch(`${API_BASE_URL}/applicants/current/update`, {
-        method: 'PUT',
-        headers: { 
-          'Content-Type': 'application/json', 
-          'Authorization': `Bearer ${token}`,
-          'Accept': 'application/json',
-        },
-        body: JSON.stringify(payload),
-      });
+      // Save to localStorage for now (temporary solution)
+      localStorage.setItem('personalDetails', JSON.stringify(form));
+      localStorage.setItem('applicationStep', 'personalDetails');
 
-      console.log('Update response status:', res.status);
+      // Show success message
+      setError('✅ Personal details saved successfully! Redirecting...');
 
-      // Check if response is JSON
-      const contentType = res.headers.get('content-type');
-      if (!contentType || !contentType.includes('application/json')) {
-        const text = await res.text();
-        console.error('Non-JSON response:', text.substring(0, 200));
-        throw new Error('Server returned non-JSON response');
-      }
+      // Redirect after delay
+      setTimeout(() => {
+        router.push('/application/next-of-kin');
+      }, 1500);
 
-      if (!res.ok) {
-        const errData = await res.json();
-        throw new Error(errData.message || `Failed to update profile (${res.status})`);
-      }
-
-      const result = await res.json();
-      console.log('Update successful:', result);
-
-      router.push('/application/contact-details');
     } catch (err: any) {
-      console.error('Error updating profile:', err);
-      setError(err.message || 'Failed to update profile');
+      console.error('Error saving details:', err);
+      setError(err.message || 'Failed to save personal details. Please try again.');
     } finally {
       setSaving(false);
     }
@@ -236,12 +236,46 @@ export default function PersonalDetailsPage() {
     );
   }
 
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-green-50 to-blue-50 flex items-center justify-center">
+        <div className="text-center">
+          <div className="bg-yellow-100 text-yellow-800 p-6 rounded-xl mb-4">
+            <p className="text-lg font-medium">Redirecting to login...</p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-green-50 to-blue-50 py-8">
       <div className="max-w-4xl mx-auto px-4">
-        <ProgressIndicator currentStep={3} />
+        <ProgressIndicator currentStep={1} />
 
-        <div className="bg-white rounded-2xl shadow-xl border border-gray-100 overflow-hidden mt-6">
+        {/* User Info Banner */}
+        <div className="mb-6 p-4 bg-white rounded-xl shadow-sm border border-gray-200">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center space-x-3">
+              <div className="p-2 bg-green-100 rounded-lg">
+                <User className="w-5 h-5 text-green-600" />
+              </div>
+              <div>
+                <p className="font-medium text-gray-800">
+                  Welcome, {user.first_name || user.username}!
+                </p>
+                <p className="text-sm text-gray-600">
+                  Complete your application step by step
+                </p>
+              </div>
+            </div>
+            <div className="text-sm text-gray-500">
+              Step 1 of 4
+            </div>
+          </div>
+        </div>
+
+        <div className="bg-white rounded-2xl shadow-xl border border-gray-100 overflow-hidden">
           <div className="bg-gradient-to-r from-green-600 to-emerald-600 px-8 py-6">
             <div className="flex items-center space-x-4">
               <div className="p-3 bg-white/20 rounded-xl">
@@ -256,14 +290,36 @@ export default function PersonalDetailsPage() {
 
           <div className="p-8">
             {error && (
-              <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-xl">
+              <div className={`mb-6 p-4 rounded-xl ${
+                error.includes('✅') 
+                  ? 'bg-green-50 border border-green-200 text-green-800' 
+                  : error.includes('Please fill')
+                  ? 'bg-yellow-50 border border-yellow-200 text-yellow-800'
+                  : 'bg-red-50 border border-red-200 text-red-800'
+              }`}>
                 <div className="flex items-center">
-                  <div className="p-2 bg-red-100 rounded-lg mr-3">
-                    <svg className="w-5 h-5 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                    </svg>
+                  <div className={`p-2 rounded-lg mr-3 ${
+                    error.includes('✅') 
+                      ? 'bg-green-100' 
+                      : error.includes('Please fill')
+                      ? 'bg-yellow-100'
+                      : 'bg-red-100'
+                  }`}>
+                    {error.includes('✅') ? (
+                      <svg className="w-5 h-5 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                      </svg>
+                    ) : error.includes('Please fill') ? (
+                      <svg className="w-5 h-5 text-yellow-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.998-.833-2.732 0L4.282 16.5c-.77.833.192 2.5 1.732 2.5z" />
+                      </svg>
+                    ) : (
+                      <svg className="w-5 h-5 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                      </svg>
+                    )}
                   </div>
-                  <p className="text-red-700 font-medium">{error}</p>
+                  <p className="font-medium">{error}</p>
                 </div>
               </div>
             )}
@@ -366,6 +422,7 @@ export default function PersonalDetailsPage() {
                       value={form.dob}
                       onChange={handleChange}
                       required
+                      max={new Date().toISOString().split('T')[0]} // Prevent future dates
                       className="w-full pl-10 pr-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-green-500 transition-colors"
                     />
                   </div>
@@ -503,14 +560,25 @@ export default function PersonalDetailsPage() {
                     value={form.phone}
                     onChange={handleChange}
                     required
+                    pattern="[0-9]{10,15}"
+                    title="Please enter a valid phone number (10-15 digits)"
                     className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-green-500 transition-colors"
-                    placeholder="Enter phone number"
+                    placeholder="Enter phone number (e.g., 0881234567)"
                   />
                 </div>
               </div>
 
               {/* Submit Button */}
-              <div className="flex justify-end pt-6 border-t border-gray-200">
+              <div className="flex justify-between pt-6 border-t border-gray-200">
+                <button
+                  type="button"
+                  onClick={() => router.push('/')}
+                  className="px-6 py-3 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors font-medium"
+                  disabled={saving}
+                >
+                  ← Back to Home
+                </button>
+                
                 <Button2 
                   type="submit" 
                   disabled={saving}
@@ -535,7 +603,10 @@ export default function PersonalDetailsPage() {
 
         <div className="text-center mt-6">
           <p className="text-gray-600 text-sm">
-            Fields marked with * are required. Your information is secure and encrypted.
+            Fields marked with * are required. Your information is secure and will be temporarily stored.
+          </p>
+          <p className="text-gray-500 text-xs mt-2">
+            Note: For now, your data is saved locally. A backend endpoint will be added soon.
           </p>
         </div>
       </div>

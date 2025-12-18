@@ -1,9 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import Cookies from 'js-cookie';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, usePathname } from 'next/navigation';
 import {
   Bell,
   Moon,
@@ -14,25 +13,199 @@ import {
 } from 'lucide-react';
 import Button from '@/componets/Button';
 
+const API_BASE_URL = 'http://127.0.0.1:8000/api';
+
 const Header2 = () => {
-  const [user, setUser] = useState<{ firstname: string; lastname: string; email: string } | null>(null);
+  const [user, setUser] = useState<{ 
+    first_name: string; 
+    last_name: string; 
+    email: string;
+    username: string;
+  } | null>(null);
   const [showMenu, setShowMenu] = useState(false);
   const [darkMode, setDarkMode] = useState(false);
   const [greeting, setGreeting] = useState('');
   const [currentTime, setCurrentTime] = useState('');
+  const [isLoading, setIsLoading] = useState(true);
+  const [hasCheckedSession, setHasCheckedSession] = useState(false);
   const router = useRouter();
+  const pathname = usePathname();
 
   useEffect(() => {
-    const stored = Cookies.get('user');
-    if (stored) {
-      try {
-        const parsed = JSON.parse(stored);
-        setUser(parsed);
-      } catch {
-        console.error('Invalid user cookie');
-      }
-    }
+    // Load user data on component mount
+    loadUserData();
+    
+    // Listen for login events from login page
+    const handleUserLogin = () => {
+      console.log('Login event detected, reloading user data...');
+      loadUserData();
+    };
+    
+    window.addEventListener('userLoggedIn', handleUserLogin);
+    
+    return () => {
+      window.removeEventListener('userLoggedIn', handleUserLogin);
+    };
   }, []);
+
+  // Also reload user data when route changes
+  useEffect(() => {
+    if (pathname !== '/login') {
+      loadUserData();
+    }
+  }, [pathname]);
+
+  const loadUserData = async () => {
+    try {
+      setIsLoading(true);
+      
+      // FIRST: Try to get from localStorage (fastest - login page saves here)
+      const localUser = localStorage.getItem('user');
+      if (localUser) {
+        try {
+          const parsed = JSON.parse(localUser);
+          console.log('Loaded user from localStorage:', parsed);
+          setUser(parsed);
+          setIsLoading(false);
+          
+          // Verify with Django session in background WITHOUT overwriting state
+          checkDjangoSessionInBackground();
+          return;
+        } catch (err) {
+          console.error('Invalid user data in localStorage:', err);
+          localStorage.removeItem('user');
+        }
+      }
+      
+      // SECOND: If no localStorage data, check Django session
+      await checkDjangoSession();
+      
+    } catch (error) {
+      console.error('Error loading user data:', error);
+      setIsLoading(false);
+    }
+  };
+
+  const checkDjangoSessionInBackground = async () => {
+    try {
+      // Get CSRF token first
+      const csrfResponse = await fetch(`${API_BASE_URL}/csrf/`, {
+        credentials: 'include',
+      });
+      
+      if (!csrfResponse.ok) {
+        console.log('No CSRF token - session might not be active');
+        setHasCheckedSession(true);
+        return;
+      }
+
+      const csrfData = await csrfResponse.json();
+
+      // Check Django session
+      const response = await fetch(`${API_BASE_URL}/me/`, {
+        method: 'GET',
+        credentials: 'include',
+        headers: {
+          'Accept': 'application/json',
+          'Content-Type': 'application/json',
+          'X-CSRFToken': csrfData.csrfToken,
+        },
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        console.log('Django session response:', data);
+        
+        if (data.is_authenticated && data.user) {
+          const userData = {
+            first_name: data.user.first_name || '',
+            last_name: data.user.last_name || '',
+            email: data.user.email || '',
+            username: data.user.username || ''
+          };
+          
+          // Only update if data is different from localStorage
+          const currentUser = JSON.parse(localStorage.getItem('user') || '{}');
+          if (JSON.stringify(userData) !== JSON.stringify(currentUser)) {
+            setUser(userData);
+            localStorage.setItem('user', JSON.stringify(userData));
+          }
+        } else {
+          // User not authenticated in Django, clear data
+          setUser(null);
+          localStorage.removeItem('user');
+        }
+      } else {
+        // Session check failed - keep localStorage data
+        console.log('Session check failed, status:', response.status);
+      }
+    } catch (error) {
+      console.error('Error checking Django session:', error);
+      // Keep localStorage data on error
+    } finally {
+      setHasCheckedSession(true);
+    }
+  };
+
+  const checkDjangoSession = async () => {
+    try {
+      // Get CSRF token first
+      const csrfResponse = await fetch(`${API_BASE_URL}/csrf/`, {
+        credentials: 'include',
+      });
+      
+      if (!csrfResponse.ok) {
+        console.log('No CSRF token - session might not be active');
+        setIsLoading(false);
+        setHasCheckedSession(true);
+        return;
+      }
+
+      const csrfData = await csrfResponse.json();
+
+      // Check Django session
+      const response = await fetch(`${API_BASE_URL}/me/`, {
+        method: 'GET',
+        credentials: 'include',
+        headers: {
+          'Accept': 'application/json',
+          'Content-Type': 'application/json',
+          'X-CSRFToken': csrfData.csrfToken,
+        },
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        console.log('Django session response:', data);
+        
+        if (data.is_authenticated && data.user) {
+          const userData = {
+            first_name: data.user.first_name || '',
+            last_name: data.user.last_name || '',
+            email: data.user.email || '',
+            username: data.user.username || ''
+          };
+          
+          setUser(userData);
+          localStorage.setItem('user', JSON.stringify(userData));
+        } else {
+          // User not authenticated, clear data
+          setUser(null);
+          localStorage.removeItem('user');
+        }
+      } else {
+        // Session check failed
+        console.log('Session check failed, status:', response.status);
+        setUser(null);
+      }
+    } catch (error) {
+      console.error('Error checking Django session:', error);
+      setUser(null);
+    } finally {
+      setIsLoading(false);
+      setHasCheckedSession(true);
+    }
+  };
 
   useEffect(() => {
     if (darkMode) {
@@ -79,8 +252,8 @@ const Header2 = () => {
   const getUserInitials = () => {
     if (!user) return 'U';
     
-    const firstInitial = user.firstname?.[0]?.toUpperCase() || '';
-    const lastInitial = user.lastname?.[0]?.toUpperCase() || '';
+    const firstInitial = user.first_name?.[0]?.toUpperCase() || '';
+    const lastInitial = user.last_name?.[0]?.toUpperCase() || '';
     
     if (firstInitial && lastInitial) {
       return `${firstInitial}${lastInitial}`;
@@ -88,6 +261,8 @@ const Header2 = () => {
       return firstInitial;
     } else if (user.email?.[0]) {
       return user.email[0].toUpperCase();
+    } else if (user.username?.[0]) {
+      return user.username[0].toUpperCase();
     }
     
     return 'U';
@@ -95,25 +270,73 @@ const Header2 = () => {
 
   // Get user display name
   const getUserDisplayName = () => {
-    if (!user) return 'User';
+    if (!user) return '';
     
-    if (user.firstname && user.lastname) {
-      return `${user.firstname} ${user.lastname}`;
-    } else if (user.firstname) {
-      return user.firstname;
+    if (user.first_name && user.last_name) {
+      return `${user.first_name} ${user.last_name}`;
+    } else if (user.first_name) {
+      return user.first_name;
+    } else if (user.username) {
+      return user.username;
     } else if (user.email) {
       return user.email.split('@')[0];
     }
     
-    return 'User';
+    return '';
   };
 
-  const handleLogout = () => {
-    Cookies.remove('user');
-    Cookies.remove('token');
-    localStorage.removeItem('applicationType');
-    router.push('/login');
+  const handleLogout = async () => {
+    try {
+      // Get CSRF token for logout
+      const csrfResponse = await fetch(`${API_BASE_URL}/csrf/`, {
+        credentials: 'include',
+      });
+      
+      if (csrfResponse.ok) {
+        const csrfData = await csrfResponse.json();
+        
+        // Call Django logout endpoint
+        await fetch(`${API_BASE_URL}/logout/`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Accept': 'application/json',
+            'Content-Type': 'application/json',
+            'X-CSRFToken': csrfData.csrfToken,
+          },
+        });
+      }
+    } catch (error) {
+      console.error('Logout error:', error);
+    } finally {
+      // Clear all user data
+      setUser(null);
+      localStorage.removeItem('user');
+      localStorage.removeItem('applicationType');
+      
+      // Redirect to login
+      router.push('/login');
+    }
   };
+
+  // Show loading state only briefly when first loading
+  if (isLoading && !hasCheckedSession) {
+    return (
+      <>
+        <header className="fixed top-0 left-0 right-0 z-50 bg-white py-4 shadow-md">
+          <div className="container mx-auto px-4 flex justify-between items-center">
+            <h1 className="text-green-900 font-bold text-lg sm:text-xl">
+              Mzuzu University
+            </h1>
+            <div className="animate-pulse">
+              <div className="h-10 w-24 bg-gray-200 rounded"></div>
+            </div>
+          </div>
+        </header>
+        <div className="h-16" />
+      </>
+    );
+  }
 
   return (
     <>
@@ -126,7 +349,7 @@ const Header2 = () => {
             </h1>
             
             {/* Greeting and Time - Only show when user is logged in */}
-            {user && (
+            {user && getUserDisplayName() && (
               <div className="hidden md:flex flex-col">
                 <span className="text-sm text-gray-600 font-medium">
                   {greeting}, {getUserDisplayName()}!
@@ -140,15 +363,17 @@ const Header2 = () => {
 
           <nav className="flex items-center space-x-4">
             {/* Notifications - Hidden on mobile */}
-            <Link
-              href="#"
-              className="hidden sm:flex relative items-center text-green-900 font-bold hover:underline transition-colors"
-            >
-              <Bell className="w-6 h-6" />
-              <span className="absolute -top-1 -right-1 bg-green-600 text-white text-xs font-bold rounded-full w-5 h-5 flex items-center justify-center">
-                3
-              </span>
-            </Link>
+            {user && (
+              <Link
+                href="#"
+                className="hidden sm:flex relative items-center text-green-900 font-bold hover:underline transition-colors"
+              >
+                <Bell className="w-6 h-6" />
+                <span className="absolute -top-1 -right-1 bg-green-600 text-white text-xs font-bold rounded-full w-5 h-5 flex items-center justify-center">
+                  3
+                </span>
+              </Link>
+            )}
 
             {/* User Menu */}
             {user ? (
@@ -238,16 +463,18 @@ const Header2 = () => {
                 )}
               </div>
             ) : (
-              /* Login Button - Hidden on mobile */
-              <div className="hidden sm:block">
-                <Button
-                  type="button"
-                  title="Login"
-                  icon="/user.svg"
-                  variant="bg-gray-800"
-                  href="/login"
-                />
-              </div>
+              /* Show Login button only on non-login pages */
+              pathname !== '/login' && (
+                <div className="hidden sm:block">
+                  <Button
+                    type="button"
+                    title="Login"
+                    icon="/user.svg"
+                    variant="bg-gray-800"
+                    href="/login"
+                  />
+                </div>
+              )
             )}
           </nav>
         </div>

@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { Building2, Save, ArrowLeft, BookOpen } from 'lucide-react';
+import { Building2, Save, ArrowLeft, BookOpen, Shield, AlertCircle } from 'lucide-react';
 import Button2 from '@/componets/Button2';
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000/api';
@@ -21,13 +21,14 @@ interface Department {
 
 export default function AddDepartmentPage() {
   const router = useRouter();
-  const [loading, setLoading] = useState(false);
-  const [checkingAuth, setCheckingAuth] = useState(true);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
-  const [user, setUser] = useState<any>(null);
   const [csrfToken, setCsrfToken] = useState<string>('');
-  const [debugInfo, setDebugInfo] = useState<string[]>([]);
+  const [user, setUser] = useState<any>(null);
+  const [checkingCode, setCheckingCode] = useState(false);
+  const [codeExists, setCodeExists] = useState(false);
 
   const [form, setForm] = useState<Department>({
     name: '',
@@ -42,126 +43,135 @@ export default function AddDepartmentPage() {
 
   const [touched, setTouched] = useState<Record<string, boolean>>({});
 
-  const addDebug = (message: string) => {
-    const timestamp = new Date().toLocaleTimeString();
-    const debugMessage = `[${timestamp}] ${message}`;
-    console.log(debugMessage);
-    setDebugInfo(prev => [...prev.slice(-10), debugMessage]);
-  };
-
-  // Enhanced authentication check
   useEffect(() => {
-    checkAuthStatus();
+    checkAuthAndInitialize();
   }, []);
 
-  const checkAuthStatus = async () => {
+  // Check if department code already exists
+  useEffect(() => {
+    const checkDepartmentCode = async () => {
+      if (form.code && form.code.length >= 2) {
+        setCheckingCode(true);
+        try {
+          const response = await fetch(`${API_BASE_URL}/admin/departments/check-code/?code=${encodeURIComponent(form.code)}`, {
+            method: 'GET',
+            credentials: 'include',
+            headers: {
+              'Accept': 'application/json',
+            },
+          });
+          
+          if (response.ok) {
+            const data = await response.json();
+            setCodeExists(data.exists);
+          } else {
+            console.warn('Code check failed, assuming code is available');
+            setCodeExists(false);
+          }
+        } catch (err) {
+          console.error('Error checking department code:', err);
+          setCodeExists(false);
+        } finally {
+          setCheckingCode(false);
+        }
+      } else {
+        setCodeExists(false);
+      }
+    };
+
+    const delayDebounce = setTimeout(() => {
+      checkDepartmentCode();
+    }, 500);
+
+    return () => clearTimeout(delayDebounce);
+  }, [form.code]);
+
+  const checkAuthAndInitialize = async () => {
+    setLoading(true);
+    setError(null);
+    setSuccess(null);
+
     try {
-      addDebug('🔄 Starting authentication check...');
-      addDebug(`📡 API Base URL: ${API_BASE_URL}`);
+      console.log('🔍 Step 1: Getting CSRF token...');
       
-      const response = await fetch(`${API_BASE_URL}/me/`, {
+      // Try to get CSRF token first
+      let csrfToken = '';
+      try {
+        const csrfResponse = await fetch(`${API_BASE_URL}/csrf/`, {
+          method: 'GET',
+          credentials: 'include',
+          headers: {
+            'Accept': 'application/json',
+          },
+        });
+
+        console.log('CSRF Response status:', csrfResponse.status);
+        
+        if (csrfResponse.ok) {
+          const csrfData = await csrfResponse.json();
+          csrfToken = csrfData.csrfToken || '';
+          setCsrfToken(csrfToken);
+          console.log('CSRF token received');
+        } else {
+          console.warn('CSRF token fetch failed, continuing without it');
+        }
+      } catch (csrfErr) {
+        console.warn('CSRF fetch error:', csrfErr);
+        // Continue without CSRF token
+      }
+
+      console.log('🔍 Step 2: Checking authentication...');
+      // Step 2: Check authentication
+      const authResponse = await fetch(`${API_BASE_URL}/me/`, {
         method: 'GET',
         credentials: 'include',
         headers: {
           'Accept': 'application/json',
           'Content-Type': 'application/json',
+          ...(csrfToken && { 'X-CSRFToken': csrfToken }),
         },
       });
 
-      addDebug(`📊 Auth response status: ${response.status}`);
-      addDebug(`📊 Auth response OK: ${response.ok}`);
-      addDebug(`📊 Auth response URL: ${response.url}`);
-      
-      if (response.ok) {
-        const contentType = response.headers.get('content-type');
-        addDebug(`📊 Response content-type: ${contentType}`);
-        
-        if (contentType && contentType.includes('application/json')) {
-          const userData = await response.json();
-          addDebug(`📊 User data: ${JSON.stringify(userData)}`);
-          
-          if (userData.is_authenticated) {
-            addDebug('✅ User authenticated successfully');
-            setUser(userData);
-            setError('');
-            await fetchCsrfToken();
-          } else {
-            addDebug('❌ User not authenticated in response');
-            handleAuthFailure();
-          }
-        } else {
-          const textResponse = await response.text();
-          addDebug(`❌ Non-JSON response: ${textResponse.substring(0, 200)}`);
-          handleAuthFailure();
-        }
-      } else {
-        const errorText = await response.text();
-        addDebug(`❌ Auth failed - Status: ${response.status}, Response: ${errorText}`);
-        handleAuthFailure();
-      }
-    } catch (error: any) {
-      addDebug(`💥 Auth check error: ${error.message}`);
-      addDebug(`💥 Error stack: ${error.stack}`);
-      setError(`Connection error: ${error.message}. Please ensure Django server is running.`);
-      setCheckingAuth(false);
-    }
-  };
+      console.log('Auth Response status:', authResponse.status);
 
-  const fetchCsrfToken = async () => {
-    try {
-      addDebug('🛡️ Fetching CSRF token...');
-      const csrfResponse = await fetch(`${API_BASE_URL}/csrf/`, {
-        credentials: 'include',
-        headers: {
-          'Accept': 'application/json',
-        },
-      });
-
-      addDebug(`📊 CSRF response status: ${csrfResponse.status}`);
-      
-      if (csrfResponse.ok) {
-        const contentType = csrfResponse.headers.get('content-type');
-        if (contentType && contentType.includes('application/json')) {
-          const csrfData = await csrfResponse.json();
-          addDebug(`📊 CSRF data: ${JSON.stringify(csrfData)}`);
-          
-          if (csrfData.csrfToken) {
-            addDebug('✅ CSRF token received successfully');
-            setCsrfToken(csrfData.csrfToken);
-          } else {
-            addDebug('❌ No CSRF token in response');
-          }
-        } else {
-          const textResponse = await csrfResponse.text();
-          addDebug(`❌ CSRF non-JSON response: ${textResponse}`);
-        }
-      } else {
-        addDebug(`❌ CSRF token fetch failed: ${csrfResponse.status}`);
+      if (!authResponse.ok) {
+        console.log('❌ Auth failed, redirecting to login...');
+        setError('Please log in to access this page');
+        setTimeout(() => router.push('/login'), 1000);
+        return;
       }
-    } catch (error: any) {
-      addDebug(`💥 CSRF token error: ${error.message}`);
+
+      const userData = await authResponse.json();
+      console.log('User data:', userData);
+      
+      if (!userData.is_authenticated) {
+        console.log('❌ User not authenticated, redirecting to login...');
+        setError('Please log in to access this page');
+        setTimeout(() => router.push('/login'), 1000);
+        return;
+      }
+
+      console.log('✅ User authenticated successfully');
+      setUser(userData);
+
+    } catch (err: any) {
+      console.error('Initialization error:', err);
+      if (err.message.includes('Failed to fetch')) {
+        setError('Cannot connect to server. Please check your connection and try again.');
+      } else {
+        setError(`Connection error: ${err.message}. Please try again.`);
+      }
     } finally {
-      setCheckingAuth(false);
+      setLoading(false);
     }
   };
 
-  const handleAuthFailure = () => {
-    setError('Session expired. Please log in again.');
-    setTimeout(() => {
-      addDebug('🔄 Redirecting to login...');
-      router.push('/login');
-    }, 2000);
-  };
-
-  const handleRetry = () => {
-    addDebug('🔄 Retrying authentication check...');
-    setError('');
-    setCheckingAuth(true);
-    checkAuthStatus();
+  const handleRetry = async () => {
+    setLoading(true);
+    await checkAuthAndInitialize();
   };
 
   const handleLoginRedirect = () => {
-    addDebug('🔐 Redirecting to login...');
     router.push('/login');
   };
 
@@ -196,6 +206,7 @@ export default function AddDepartmentPage() {
         if (!value.trim()) return 'Department code is required';
         if (value.length > 10) return 'Department code must be 10 characters or less';
         if (value.length < 2) return 'Department code must be at least 2 characters';
+        if (codeExists) return 'This department code already exists';
         break;
       case 'email':
         if (value && !isValidEmail(value)) return 'Please enter a valid email address';
@@ -256,7 +267,7 @@ export default function AddDepartmentPage() {
     }
 
     try {
-      setLoading(true);
+      setSaving(true);
 
       const submitData = {
         ...form,
@@ -267,79 +278,68 @@ export default function AddDepartmentPage() {
         email: form.email?.trim() || '',
         phone: form.phone?.trim() || '',
         established_year: form.established_year ? parseInt(form.established_year) : null,
+        is_active: form.is_active !== undefined ? form.is_active : true,
       };
 
-      addDebug('🚀 Submitting department data...');
-      addDebug(`📡 Target URL: ${API_BASE_URL}/admin/departments/`);
-      addDebug(`📊 CSRF Token: ${csrfToken ? 'Present' : 'Missing'}`);
-      addDebug(`📊 Submit data: ${JSON.stringify(submitData)}`);
+      console.log('📤 Submitting department data:', submitData);
+      console.log('CSRF Token:', csrfToken ? 'Present' : 'Missing');
+
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+      };
+
+      if (csrfToken) {
+        headers['X-CSRFToken'] = csrfToken;
+      }
 
       const response = await fetch(`${API_BASE_URL}/admin/departments/`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Accept': 'application/json',
-          'X-CSRFToken': csrfToken,
-        },
+        headers,
         credentials: 'include',
         body: JSON.stringify(submitData),
       });
 
-      addDebug(`📊 Response status: ${response.status}`);
-      addDebug(`📊 Response OK: ${response.ok}`);
-      addDebug(`📊 Response headers: ${JSON.stringify(Object.fromEntries(response.headers))}`);
+      console.log('📥 Response status:', response.status);
 
-      if (response.status === 401) {
-        addDebug('❌ Unauthorized - session expired');
-        handleAuthFailure();
+      let data;
+      const contentType = response.headers.get('content-type');
+      if (contentType && contentType.includes('application/json')) {
+        data = await response.json();
+        console.log('Response data:', data);
+      } else {
+        const text = await response.text();
+        console.log('Response text:', text.substring(0, 200));
+      }
+
+      if (response.status === 401 || response.status === 403) {
+        setError('Session expired. Please log in again.');
+        setTimeout(() => router.push('/login'), 1500);
         return;
       }
 
-      if (response.status === 403) {
-        throw new Error('You do not have permission to create departments. Please contact administrator.');
-      }
-
-      // Handle response parsing carefully
-      const contentType = response.headers.get('content-type');
-      addDebug(`📊 Response content-type: ${contentType}`);
-
-      let data;
-      if (contentType && contentType.includes('application/json')) {
-        try {
-          data = await response.json();
-          addDebug(`📊 Response data: ${JSON.stringify(data)}`);
-        } catch (parseError: any) {
-          addDebug(`❌ JSON parse error: ${parseError.message}`);
-          throw new Error('Server returned invalid JSON response');
-        }
-      } else {
-        const textResponse = await response.text();
-        addDebug(`❌ Non-JSON response: ${textResponse.substring(0, 500)}`);
-        
-        if (response.ok && textResponse === '') {
-          // Empty response but status is OK
-          data = { success: true };
-        } else {
-          throw new Error(`Server returned: ${textResponse.substring(0, 100)}`);
-        }
-      }
-
       if (!response.ok) {
-        // Handle different error formats
-        if (data.detail) {
+        if (data?.errors) {
+          const errors = Object.entries(data.errors)
+            .map(([field, messages]) => `${field}: ${Array.isArray(messages) ? messages.join(', ') : messages}`)
+            .join('; ');
+          throw new Error(errors);
+        } else if (data?.detail) {
           throw new Error(data.detail);
-        } else if (data.message) {
+        } else if (data?.message) {
           throw new Error(data.message);
-        } else if (data.errors) {
-          const errorMessages = Object.values(data.errors).flat();
-          throw new Error(errorMessages.join(', '));
         } else {
           throw new Error(`Request failed with status ${response.status}`);
         }
       }
 
-      setSuccess('Department created successfully! Redirecting...');
+      if (data?.success === false) {
+        throw new Error(data.message || 'Failed to create department');
+      }
+
+      setSuccess('✅ Department created successfully! Redirecting...');
       
+      // Reset form
       setForm({
         name: '',
         code: '',
@@ -351,16 +351,18 @@ export default function AddDepartmentPage() {
         is_active: true,
       });
       setTouched({});
+      setCodeExists(false);
 
+      // Redirect after delay
       setTimeout(() => {
         router.push('/appadmin/dashboard?message=department_created');
       }, 1500);
 
     } catch (err: any) {
-      addDebug(`💥 Department creation error: ${err.message}`);
+      console.error('❌ Department creation error:', err);
       setError(err.message || 'Failed to create department. Please try again.');
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
   };
 
@@ -392,7 +394,7 @@ export default function AddDepartmentPage() {
     return !!touched[fieldName] && !!getFieldError(fieldName, form[fieldName] as string);
   };
 
-  if (checkingAuth) {
+  if (loading) {
     return (
       <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 flex items-center justify-center">
         <div className="bg-white rounded-2xl shadow-lg p-8 text-center">
@@ -404,18 +406,24 @@ export default function AddDepartmentPage() {
     );
   }
 
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 flex items-center justify-center">
+        <div className="text-center">
+          <div className="bg-yellow-100 text-yellow-800 p-6 rounded-xl mb-4">
+            <div className="flex items-center justify-center mb-2">
+              <AlertCircle className="w-6 h-6 text-yellow-600 mr-2" />
+              <p className="text-lg font-medium">Redirecting to login...</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 py-8">
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
-        
-        {/* Debug Panel - Always visible for debugging */}
-        <div className="mb-4 p-4 bg-gray-800 text-white rounded-lg text-xs font-mono max-h-32 overflow-y-auto">
-          <div className="font-bold mb-2">Debug Info (Check console for more details):</div>
-          {debugInfo.map((info, index) => (
-            <div key={index} className="truncate">{info}</div>
-          ))}
-        </div>
-
         {/* Header Card */}
         <div className="bg-white rounded-2xl shadow-lg border border-gray-100 overflow-hidden mb-6">
           <div className="bg-gradient-to-r from-green-600 to-emerald-600 px-6 py-6 sm:px-8">
@@ -437,13 +445,12 @@ export default function AddDepartmentPage() {
               <div className="flex items-center gap-4">
                 {user && user.is_authenticated ? (
                   <div className="bg-white/20 text-white px-3 py-1 rounded-full text-sm font-medium">
-                    Welcome, {user.username}!
+                    <div className="flex items-center gap-1">
+                      <Shield className="w-3 h-3" />
+                      Welcome, {user.username}!
+                    </div>
                   </div>
-                ) : (
-                  <div className="bg-red-100 text-red-800 px-3 py-1 rounded-full text-sm font-medium">
-                    Not Logged In
-                  </div>
-                )}
+                ) : null}
                 
                 <button
                   onClick={() => router.push('/appadmin/dashboard')}
@@ -457,27 +464,34 @@ export default function AddDepartmentPage() {
           </div>
         </div>
 
-        {!user?.is_authenticated && (
-          <div className="mb-6 p-6 bg-yellow-50 border border-yellow-200 rounded-lg text-center">
-            <h3 className="text-lg font-semibold text-yellow-800 mb-2">
-              Authentication Required
-            </h3>
-            <p className="text-yellow-700 mb-4">
-              You need to be logged in to create departments.
-            </p>
-            <div className="flex gap-4 justify-center">
-              <button
-                onClick={handleRetry}
-                className="bg-yellow-500 text-white px-6 py-2 rounded-lg hover:bg-yellow-600 transition-colors"
-              >
-                Retry Connection
-              </button>
-              <button
-                onClick={handleLoginRedirect}
-                className="bg-green-500 text-white px-6 py-2 rounded-lg hover:bg-green-600 transition-colors"
-              >
-                Go to Login
-              </button>
+        {error && !error.includes('✅') && (
+          <div className="mb-6 p-6 bg-yellow-50 border border-yellow-200 rounded-lg">
+            <div className="flex items-start">
+              <AlertCircle className="w-6 h-6 text-yellow-600 mr-3 mt-0.5 flex-shrink-0" />
+              <div className="flex-1">
+                <h3 className="text-lg font-semibold text-yellow-800 mb-2">
+                  {error.includes('Session expired') ? 'Authentication Error' : 'Error'}
+                </h3>
+                <p className="text-yellow-700 mb-4">{error}</p>
+                <div className="flex gap-4">
+                  {error.includes('Connection error') || error.includes('Cannot connect') ? (
+                    <button
+                      onClick={handleRetry}
+                      className="bg-yellow-500 text-white px-6 py-2 rounded-lg hover:bg-yellow-600 transition-colors"
+                    >
+                      Retry Connection
+                    </button>
+                  ) : null}
+                  {error.includes('Please log in') ? (
+                    <button
+                      onClick={handleLoginRedirect}
+                      className="bg-green-500 text-white px-6 py-2 rounded-lg hover:bg-green-600 transition-colors"
+                    >
+                      Go to Login
+                    </button>
+                  ) : null}
+                </div>
+              </div>
             </div>
           </div>
         )}
@@ -485,7 +499,7 @@ export default function AddDepartmentPage() {
         {user?.is_authenticated && (
           <div className="bg-white rounded-2xl shadow-lg border border-gray-100 overflow-hidden">
             <div className="p-6 sm:p-8">
-              {error && (
+              {error && !error.includes('✅') && !error.includes('Session expired') && !error.includes('Connection error') && !error.includes('Please log in') && (
                 <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-xl">
                   <div className="flex items-start">
                     <svg className="h-5 w-5 text-red-400 mt-0.5 mr-3" fill="currentColor" viewBox="0 0 20 20">
@@ -511,7 +525,6 @@ export default function AddDepartmentPage() {
               )}
 
               <form onSubmit={handleSubmit} className="space-y-8">
-                {/* Form sections remain the same as before */}
                 <div className="bg-gray-50 rounded-xl p-6">
                   <h2 className="text-xl font-bold text-gray-800 mb-4 flex items-center">
                     <BookOpen className="w-5 h-5 mr-2 text-green-600" />
@@ -558,7 +571,7 @@ export default function AddDepartmentPage() {
                           required
                           maxLength={10}
                           className={`flex-1 px-4 py-3 border rounded-xl focus:ring-2 focus:ring-green-500 focus:border-green-500 transition-all duration-200 uppercase ${
-                            isFieldInvalid('code') 
+                            isFieldInvalid('code') || codeExists
                               ? 'border-red-300 bg-red-50' 
                               : 'border-gray-300'
                           }`}
@@ -573,13 +586,25 @@ export default function AddDepartmentPage() {
                           Generate
                         </button>
                       </div>
-                      {isFieldInvalid('code') ? (
-                        <p className="mt-1 text-sm text-red-600">{getFieldError('code', form.code)}</p>
-                      ) : (
-                        <p className="text-xs text-gray-500 mt-1">
-                          Maximum 10 characters. Use Generate to auto-create from name.
-                        </p>
-                      )}
+                      <div className="mt-1">
+                        {checkingCode && (
+                          <p className="text-xs text-blue-600">Checking code availability...</p>
+                        )}
+                        {codeExists && !checkingCode && (
+                          <p className="text-xs text-red-600">This department code already exists</p>
+                        )}
+                        {!checkingCode && !codeExists && form.code.length >= 2 && (
+                          <p className="text-xs text-green-600">Department code is available</p>
+                        )}
+                        {isFieldInvalid('code') && !codeExists && (
+                          <p className="text-xs text-red-600">{getFieldError('code', form.code)}</p>
+                        )}
+                        {!isFieldInvalid('code') && !codeExists && !checkingCode && form.code.length > 0 && (
+                          <p className="text-xs text-gray-500">
+                            Maximum 10 characters. Use Generate to auto-create from name.
+                          </p>
+                        )}
+                      </div>
                     </div>
                   </div>
 
@@ -600,7 +625,6 @@ export default function AddDepartmentPage() {
                   </div>
                 </div>
 
-                {/* Contact Information Section - Same as before */}
                 <div className="bg-gray-50 rounded-xl p-6">
                   <h2 className="text-xl font-bold text-gray-800 mb-4 flex items-center">
                     <Building2 className="w-5 h-5 mr-2 text-green-600" />
@@ -608,7 +632,6 @@ export default function AddDepartmentPage() {
                   </h2>
                   
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    {/* Head of Department */}
                     <div>
                       <label htmlFor="head_of_department" className="block text-sm font-semibold text-gray-700 mb-2">
                         Head of Department
@@ -625,7 +648,6 @@ export default function AddDepartmentPage() {
                       />
                     </div>
 
-                    {/* Email */}
                     <div>
                       <label htmlFor="email" className="block text-sm font-semibold text-gray-700 mb-2">
                         Email Address
@@ -649,7 +671,6 @@ export default function AddDepartmentPage() {
                       )}
                     </div>
 
-                    {/* Phone */}
                     <div>
                       <label htmlFor="phone" className="block text-sm font-semibold text-gray-700 mb-2">
                         Phone Number
@@ -673,7 +694,6 @@ export default function AddDepartmentPage() {
                       )}
                     </div>
 
-                    {/* Established Year */}
                     <div>
                       <label htmlFor="established_year" className="block text-sm font-semibold text-gray-700 mb-2">
                         Established Year
@@ -706,10 +726,10 @@ export default function AddDepartmentPage() {
                 <div className="flex justify-center pt-4">
                   <Button2
                     type="submit"
-                    disabled={loading || !user?.is_authenticated}
+                    disabled={saving || codeExists || checkingCode}
                     className="px-8 sm:px-12 py-3 sm:py-4 bg-gradient-to-r from-green-600 to-emerald-600 hover:from-green-700 hover:to-emerald-700 disabled:from-gray-400 disabled:to-gray-500 disabled:cursor-not-allowed text-white text-lg font-semibold rounded-xl transition-all duration-200 min-w-[200px]"
                   >
-                    {loading ? (
+                    {saving ? (
                       <div className="flex items-center justify-center">
                         <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white mr-2"></div>
                         Creating...
@@ -730,6 +750,9 @@ export default function AddDepartmentPage() {
         <div className="text-center mt-6">
           <p className="text-gray-600 text-sm">
             Fields marked with * are required. Department code should be unique and typically 2-6 characters.
+          </p>
+          <p className="text-gray-500 text-xs mt-2">
+            API Endpoint: {API_BASE_URL}/admin/departments/
           </p>
         </div>
       </div>

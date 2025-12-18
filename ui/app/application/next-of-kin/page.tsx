@@ -1,11 +1,10 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import Cookies from 'js-cookie';
 import { useRouter } from 'next/navigation';
 import ProgressIndicator from '@/componets/ProgressIndicator';
 
-const API_BASE_URL = 'http://127.0.0.1:8000/api'; // Add this constant
+const API_BASE_URL = 'http://127.0.0.1:8000/api';
 
 export default function NextOfKinPage() {
   const [form, setForm] = useState({
@@ -24,61 +23,126 @@ export default function NextOfKinPage() {
   const [userId, setUserId] = useState<number | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [csrfToken, setCsrfToken] = useState<string>('');
 
   const router = useRouter();
-  const token = Cookies.get('token');
+
+  // Get CSRF token
+  useEffect(() => {
+    const getCsrfToken = async () => {
+      try {
+        const response = await fetch(`${API_BASE_URL}/csrf/`, {
+          credentials: 'include',
+        });
+        if (response.ok) {
+          const data = await response.json();
+          setCsrfToken(data.csrfToken);
+        }
+      } catch (error) {
+        console.error('Error fetching CSRF token:', error);
+      }
+    };
+
+    getCsrfToken();
+  }, []);
 
   const authFetch = async (url: string, options: RequestInit = {}) => {
-    if (!token) throw new Error('User not authenticated');
-
     const headers = {
       ...options.headers,
       'Content-Type': 'application/json',
       Accept: 'application/json',
-      Authorization: `Bearer ${token}`,
+      'X-CSRFToken': csrfToken,
     };
 
-    const res = await fetch(`${API_BASE_URL}${url}`, { ...options, headers, credentials: 'include' });
+    const res = await fetch(`${API_BASE_URL}${url}`, { 
+      ...options, 
+      headers, 
+      credentials: 'include'
+    });
     
     // Check if response is JSON
     const contentType = res.headers.get('content-type');
     if (!contentType || !contentType.includes('application/json')) {
       const text = await res.text();
       console.error('Non-JSON response:', text.substring(0, 200));
+      
+      if (res.status === 401) {
+        router.push('/login');
+        throw new Error('Session expired. Please login again.');
+      }
+      
       throw new Error('Server returned non-JSON response');
     }
 
     const data = await res.json();
 
-    if (!res.ok) throw new Error(data.message || `Request failed with status ${res.status}`);
+    if (!res.ok) {
+      if (res.status === 401) {
+        router.push('/login');
+      }
+      // Log the validation errors for debugging
+      if (res.status === 422 && data.detail) {
+        console.error('Validation errors:', data.detail);
+      }
+      throw new Error(data.message || data.detail || `Request failed with status ${res.status}`);
+    }
+    
     return data;
   };
 
   useEffect(() => {
-    if (!token) {
-      router.push('/login');
-      return;
-    }
-
-    const fetchData = async () => {
+    const checkAuthAndLoadData = async () => {
       try {
         setError(null);
-        const user = await authFetch('/user');
-        setUserId(user.user?.id || user.id);
-
-        // Fetch next of kin using the correct endpoint structure
-        const kinData = await authFetch(`/applicants/${user.user?.id || user.id}/next-of-kin`);
-        setSavedKins(kinData.data || kinData || []);
+        
+        // Check if user is authenticated
+        const authCheck = await fetch(`${API_BASE_URL}/me/`, {
+          credentials: 'include',
+        });
+        
+        if (!authCheck.ok) {
+          router.push('/login');
+          return;
+        }
+        
+        const authData = await authCheck.json();
+        
+        if (!authData.is_authenticated) {
+          router.push('/login');
+          return;
+        }
+        
+        setUserId(authData.id);
+        
+        // Load next of kin data using the NEW endpoint
+        await loadNextOfKinData();
+        
       } catch (err: any) {
-        console.error('Fetch error:', err);
-        setError(err.message || 'Failed to load data');
+        console.error('Auth check error:', err);
+        if (err.message.includes('Session expired') || err.message.includes('Not authenticated')) {
+          router.push('/login');
+        } else {
+          setError(err.message || 'Failed to load data');
+        }
       } finally {
         setLoading(false);
       }
     };
 
-    fetchData();
-  }, [token, router]);
+    checkAuthAndLoadData();
+  }, [router, csrfToken]);
+
+  // UPDATED: Use the new endpoint without user_id in URL
+  const loadNextOfKinData = async () => {
+    try {
+      // Use the NEW endpoint: /next-of-kin/ instead of /applicants/{id}/next-of-kin/
+      const kinData = await authFetch(`/next-of-kin/`);
+      setSavedKins(kinData.data || []);
+    } catch (err: any) {
+      console.error('Error loading next of kin:', err);
+      setSavedKins([]);
+    }
+  };
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const { name, value } = e.target;
@@ -101,24 +165,33 @@ export default function NextOfKinPage() {
     setError(null);
 
     try {
+      // UPDATED: Use the new endpoints
       const method = editingId ? 'PUT' : 'POST';
       const url = editingId 
-        ? `/applicants/${userId}/next-of-kin/${editingId}`
-        : `/applicants/${userId}/next-of-kin`;
+        ? `/next-of-kin/${editingId}`  // NEW endpoint
+        : `/next-of-kin/`;             // NEW endpoint
+
+      // FIX: Convert camelCase to snake_case for Django
+      const payload = {
+        title: form.title,
+        relationship: form.relationship,
+        first_name: form.firstName,  // Convert to snake_case
+        last_name: form.lastName,    // Convert to snake_case
+        mobile1: form.mobile1,
+        mobile2: form.mobile2 || null,  // Send null if empty
+        email: form.email || null,      // Send null if empty
+        address: form.address,
+      };
+
+      console.log('Sending payload:', payload); // For debugging
 
       const saved = await authFetch(url, {
         method,
-        body: JSON.stringify(form),
+        body: JSON.stringify(payload), // Send snake_case payload
       });
 
-      if (editingId) {
-        setSavedKins((prev) =>
-          prev.map((k) => (k.id === editingId ? saved.data : k))
-        );
-        setEditingId(null);
-      } else {
-        setSavedKins((prev) => [...prev, saved.data]);
-      }
+      // Refresh the list
+      await loadNextOfKinData();
 
       // Reset form
       setForm({
@@ -131,6 +204,7 @@ export default function NextOfKinPage() {
         email: '',
         address: '',
       });
+      setEditingId(null);
 
       return true;
     } catch (err: any) {
@@ -151,15 +225,15 @@ export default function NextOfKinPage() {
     if (!success) return;
 
     try {
-      const user = await authFetch('/user');
-      const userData = user.user || user;
-
-      if (userData.role?.toLowerCase() === 'postgraduate') {
+      const userData = await authFetch('/me/');
+      const role = userData.first_name?.toLowerCase();
+      
+      if (role === 'postgraduate' || role === 'masters') {
         router.push('/application/academicHistory');
       } else {
         router.push('/application/High-school-records');
       }
-    } catch {
+    } catch (err) {
       router.push('/application/High-school-records');
     }
   };
@@ -168,8 +242,8 @@ export default function NextOfKinPage() {
     setForm({
       title: kin.title,
       relationship: kin.relationship,
-      firstName: kin.firstName,
-      lastName: kin.lastName,
+      firstName: kin.first_name || kin.firstName,  // Handle both cases
+      lastName: kin.last_name || kin.lastName,      // Handle both cases
       mobile1: kin.mobile1,
       mobile2: kin.mobile2 || '',
       email: kin.email || '',
@@ -178,16 +252,17 @@ export default function NextOfKinPage() {
     setEditingId(kin.id);
   };
 
+  // UPDATED: Use the new endpoint for delete
   const handleDelete = async (kinId: number) => {
-    if (!userId) return;
     if (!confirm('Are you sure you want to delete this next of kin?')) return;
 
     try {
       setError(null);
-      await authFetch(`/applicants/${userId}/next-of-kin/${kinId}`, {
+      await authFetch(`/next-of-kin/${kinId}`, {  // NEW endpoint
         method: 'DELETE',
       });
-      setSavedKins((prev) => prev.filter((k) => k.id !== kinId));
+      // Refresh the list
+      await loadNextOfKinData();
     } catch (err: any) {
       console.error('Delete error:', err);
       setError(err.message || 'Failed to delete next of kin');
@@ -429,7 +504,7 @@ export default function NextOfKinPage() {
                           <tr key={kin.id} className="hover:bg-white transition-colors duration-150">
                             <td className="px-4 py-4 text-sm font-medium text-gray-900">{kin.title}</td>
                             <td className="px-4 py-4 text-sm text-gray-700">
-                              {kin.firstName} {kin.lastName}
+                              {kin.first_name} {kin.last_name}
                             </td>
                             <td className="px-4 py-4 text-sm text-gray-700">{kin.relationship}</td>
                             <td className="px-4 py-4 text-sm text-gray-700">

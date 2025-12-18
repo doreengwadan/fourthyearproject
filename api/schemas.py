@@ -1,12 +1,11 @@
 from ninja import ModelSchema, Schema
 from django.contrib.auth.models import User
-from pydantic import validator, Field
-from typing import Optional
-from .models import Item  # Import the Item model
-from typing import List
+from pydantic import field_validator, Field, ValidationInfo
+from typing import Optional, List
 from datetime import datetime
-from typing import List, Optional
+from .models import Item 
 
+# Programme Schema
 class ProgrammeSchema(Schema):
     id: int
     name: str
@@ -45,6 +44,78 @@ class ItemSchema(ModelSchema):
         model = Item
         fields = ['id', 'name', 'description']
 
+# NEXT OF KIN SCHEMAS - SIMPLIFIED VERSION
+class NextOfKinSchema(Schema):
+    title: str = Field(..., min_length=1, max_length=10)
+    relationship: str = Field(..., min_length=1, max_length=50)
+    first_name: str = Field(..., min_length=1, max_length=100)
+    last_name: str = Field(..., min_length=1, max_length=100)
+    mobile1: str = Field(..., min_length=1, max_length=20)
+    mobile2: Optional[str] = Field(None, max_length=20)
+    email: Optional[str] = Field(None, max_length=100)
+    address: str = Field(..., min_length=1)
+
+class NextOfKinResponseSchema(Schema):
+    id: int
+    title: str
+    relationship: str
+    first_name: str
+    last_name: str
+    mobile1: str
+    mobile2: Optional[str]
+    email: Optional[str]
+    address: str
+    user_id: int
+    created_at: Optional[str]
+    updated_at: Optional[str]
+
+class NextOfKinsResponse(Schema):
+    success: bool
+    data: Optional[List[NextOfKinResponseSchema]]
+    message: str
+    count: Optional[int]
+
+# Personal Details Schema
+class PersonalDetailsSchema(Schema):
+    first_name: str
+    middle_name: Optional[str] = None
+    last_name: str
+    gender: str
+    date_of_birth: str
+    nationality: str
+    national_id: str
+    home_district: str
+    physical_address: str
+    email: str
+    phone: str
+    
+    @field_validator('gender')
+    @classmethod
+    def validate_gender(cls, v: str) -> str:
+        valid_genders = ['Male', 'Female', 'Other']
+        if v not in valid_genders:
+            raise ValueError(f'Gender must be one of {valid_genders}')
+        return v
+    
+    @field_validator('email')
+    @classmethod
+    def validate_email(cls, v: str) -> str:
+        if '@' not in v:
+            raise ValueError('Invalid email address')
+        return v
+
+# Update Role Schema
+class UpdateRoleSchema(Schema):
+    role: str
+    
+    @field_validator('role')
+    @classmethod
+    def validate_role(cls, v: str) -> str:
+        valid_roles = ['odl', 'postgraduate', 'diploma', 'international', 'weekend', 'masters']
+        if v not in valid_roles:
+            raise ValueError(f'Role must be one of {valid_roles}')
+        return v
+
 # Auth Schemas
 class UserRegistrationSchema(Schema):
     username: str = Field(..., min_length=4, max_length=150)
@@ -54,15 +125,17 @@ class UserRegistrationSchema(Schema):
     first_name: Optional[str] = None
     last_name: Optional[str] = None
 
-    @validator('username')
-    def username_alphanumeric(cls, v):
+    @field_validator('username')
+    @classmethod
+    def username_alphanumeric(cls, v: str) -> str:
         if not v.replace('_', '').replace('.', '').isalnum():
             raise ValueError('Username must be alphanumeric')
         return v
 
-    @validator('password_confirm')
-    def passwords_match(cls, v, values):
-        if 'password' in values and v != values['password']:
+    @field_validator('password_confirm')
+    @classmethod
+    def passwords_match(cls, v: str, info: ValidationInfo) -> str:
+        if 'password' in info.data and v != info.data['password']:
             raise ValueError('Passwords do not match')
         return v
 
@@ -82,7 +155,7 @@ class AuthResponseSchema(Schema):
     message: str
     user: Optional[UserResponseSchema] = None
 
-# Fix: Create a proper response schema for the /me/ endpoint
+# Current User Response Schema
 class CurrentUserResponseSchema(Schema):
     id: Optional[int] = None
     username: Optional[str] = None
@@ -106,3 +179,23 @@ class ApplicantsResponse(Schema):
     data: List[ApplicantSchema]
     message: Optional[str] = None
     count: Optional[int] = None
+
+# Dashboard Statistics Schema
+class DashboardStatsSchema(Schema):
+    totalApplicants: int
+    totalApplications: int
+    totalFees: float
+    totalProgrammes: int
+    todayApplications: Optional[int] = 0
+    pendingApplications: Optional[int] = 0
+    recentApplicants: Optional[int] = 0
+    totalPaidFees: Optional[float] = 0.0
+    totalPendingFees: Optional[float] = 0.0
+    currency: Optional[str] = "MWK"
+    lastUpdated: Optional[str] = None
+    isDemoData: Optional[bool] = False
+
+class DashboardStatsResponse(Schema):
+    success: bool
+    data: Optional[DashboardStatsSchema] = None
+    message: str

@@ -1,8 +1,9 @@
 {
-  "/_not-found/page": "app/_not-found/page.js",
   "/login/page": "app/login/page.js",
+  "/application/next-of-kin/page": "app/application/next-of-kin/page.js",
   "/application/dashboard/page": "app/application/dashboard/page.js",
+  "/application/academicHistory/page": "app/application/academicHistory/page.js",
   "/application/select-type/page": "app/application/select-type/page.js",
-  "/appadmin/programmes/page": "app/appadmin/programmes/page.js",
-  "/appadmin/department/page": "app/appadmin/department/page.js"
+  "/application/High-school-records/page": "app/application/High-school-records/page.js",
+  "/application/personal-details/page": "app/application/personal-details/page.js"
 }

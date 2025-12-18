@@ -193,12 +193,12 @@ export default function SelectApplicationType() {
         localStorage.setItem('userRole', selectedType);
         addDebug(`💾 Stored application type: ${selectedType}`);
         
-        setError('✅ Success! Redirecting to application dashboard...');
+        setError('✅ Success! Redirecting to personal details...');
         
         // Redirect after short delay
         setTimeout(() => {
           addDebug('🔄 Redirecting to items page...');
-          router.push('/items');
+          router.push('/application/personal-details');
         }, 1500);
         
       } else {

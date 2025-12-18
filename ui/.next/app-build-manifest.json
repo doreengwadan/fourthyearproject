@@ -6,11 +6,6 @@
       "static/css/app/layout.css",
       "static/chunks/app/layout.js"
     ],
-    "/login/page": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/login/page.js"
-    ],
     "/application/layout": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
@@ -26,30 +21,60 @@
       "static/chunks/main-app.js",
       "static/chunks/app/application/select-type/page.js"
     ],
+    "/login/page": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/login/page.js"
+    ],
     "/appadmin/layout": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
       "static/chunks/app/appadmin/layout.js"
-    ],
-    "/appadmin/applicants/page": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/appadmin/applicants/page.js"
-    ],
-    "/appadmin/programmes/page": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/appadmin/programmes/page.js"
     ],
     "/appadmin/department/page": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
       "static/chunks/app/appadmin/department/page.js"
     ],
-    "/_not-found/page": [
+    "/appadmin/departments/page": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/_not-found/page.js"
+      "static/chunks/app/appadmin/departments/page.js"
+    ],
+    "/application/personal-details/page": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/application/personal-details/page.js"
+    ],
+    "/application/next-of-kin/page": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/application/next-of-kin/page.js"
+    ],
+    "/appadmin/page": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/appadmin/page.js"
+    ],
+    "/appadmin/applicants/page": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/appadmin/applicants/page.js"
+    ],
+    "/appadmin/applications/page": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/appadmin/applications/page.js"
+    ],
+    "/application/academicHistory/page": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/application/academicHistory/page.js"
+    ],
+    "/application/High-school-records/page": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/application/High-school-records/page.js"
     ]
   }
 }

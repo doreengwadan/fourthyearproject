@@ -164,37 +164,61 @@ class MLProgressService {
 export default function DashboardPage() {
   const [progress, setProgress] = useState<ApplicationProgress | null>(null);
   const [loading, setLoading] = useState(true);
-  const [userData, setUserData] = useState<any>(null);
+  const [shouldLoadProgress, setShouldLoadProgress] = useState(false);
 
   useEffect(() => {
-    loadUserProgress();
+    // Check if we should load progress - wait a bit for header to establish auth
+    const timer = setTimeout(() => {
+      // Check localStorage for user data
+      const user = localStorage.getItem('user');
+      if (user) {
+        setShouldLoadProgress(true);
+        loadUserProgress();
+      } else {
+        // No user found, still load but with minimal/default data
+        loadUserProgress();
+      }
+    }, 300); // Reduced delay to 300ms
+
+    return () => clearTimeout(timer);
   }, []);
 
   const loadUserProgress = async () => {
     try {
       setLoading(true);
       
-      // Simulate fetching user data (replace with actual API call)
-      const user = {
-        id: '123',
-        email: 'student@example.com',
-        name: 'John Doe',
-        createdAt: new Date(Date.now() - 5 * 24 * 3600 * 1000).toISOString(), // 5 days ago
-        role: 'applicant'
-      };
+      // Get user from localStorage (if available)
+      const localUser = localStorage.getItem('user');
+      let user = null;
       
-      // Simulate fetching application progress (replace with actual API call)
+      if (localUser) {
+        try {
+          user = JSON.parse(localUser);
+        } catch (err) {
+          console.error('Invalid user data in localStorage:', err);
+        }
+      }
+
+      // Default application data for demo/demo user
       const applicationData = {
-        personalInfo: 75,
-        academicBackground: 60,
-        documents: 40,
+        personalInfo: user ? 75 : 0,
+        academicBackground: user ? 60 : 0,
+        documents: user ? 40 : 0,
         programSelection: 0,
         payment: 0
       };
 
-      const progressPrediction = await MLProgressService.predictProgress(user, applicationData);
+      // Default user data for demo
+      const userData = user || {
+        id: 'demo',
+        email: 'guest@example.com',
+        name: 'Guest User',
+        createdAt: new Date().toISOString(),
+        role: 'guest'
+      };
+
+      const progressPrediction = await MLProgressService.predictProgress(userData, applicationData);
       setProgress(progressPrediction);
-      setUserData(user);
     } catch (error) {
       console.error('Failed to load progress:', error);
     } finally {
@@ -214,12 +238,6 @@ export default function DashboardPage() {
     if (percentage >= 60) return 'bg-yellow-500';
     if (percentage >= 40) return 'bg-orange-500';
     return 'bg-red-500';
-  };
-
-  const getCompletionVariant = (probability: number) => {
-    if (probability >= 80) return 'success';
-    if (probability >= 60) return 'warning';
-    return 'danger';
   };
 
   if (loading) {
@@ -253,7 +271,7 @@ export default function DashboardPage() {
         </p>
       </div>
 
-      {/* ML Progress Analytics */}
+      {/* ML Progress Analytics - Always show when we have progress data */}
       {progress && (
         <div className="mb-8 w-full max-w-4xl mx-auto">
           <div className="bg-white rounded-lg shadow-lg border border-gray-200 p-6">
